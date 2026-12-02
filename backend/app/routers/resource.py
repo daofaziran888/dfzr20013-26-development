@@ -73,6 +73,30 @@ def export_entries(
     )
 
 
+@router.get("/transport/berths", response_model=list[dict])
+def transport_berths() -> list[dict[str, Any]]:
+    """当前被占用的泊位看板，同一泊位同一时段只会出现一辆车。"""
+    service = require_service("transport")
+    return service.berth_board()
+
+
+@router.get("/transport/relations/{relation}", response_model=dict)
+def transport_relation(relation: str) -> dict[str, Any]:
+    """按接送关系查看空趟、原路线和已完成 / 待重接的宾客。"""
+    service = require_service("transport")
+    trace = service.relation_trace(relation)
+    if trace is None:
+        raise HTTPException(status_code=404, detail=f"接送关系 {relation} 不存在")
+    return trace
+
+
+@router.get("/venue/vouchers", response_model=list[dict])
+def venue_vouchers() -> list[dict[str, Any]]:
+    """场地面审签发的泊位接续凭单及当前使用车辆。"""
+    service = require_service("venue")
+    return service.domain_snapshot()["vouchers"]
+
+
 @router.get("/{module}/{entry_id}", response_model=dict)
 def get_entry(module: str, entry_id: int) -> dict[str, Any]:
     service = require_service(module)
@@ -91,8 +115,25 @@ def create_entry(module: str, payload: EntryPayload) -> ActionResult:
     return ActionResult(ok=True, message=f"{service.ENTITY}已登记", entry=entry)
 
 
+def action_values(payload: ActionPayload) -> dict[str, Any]:
+    """动作参数兼容 values / params / fields / 顶层字段四种写法。
+
+    通用工作台传 values，现场脚本或第三方调度直接平铺字段时也能被读到。
+    """
+    merged: dict[str, Any] = {}
+    for source in (
+        payload.values,
+        getattr(payload, "params", None),
+        getattr(payload, "fields", None),
+    ):
+        if isinstance(source, dict):
+            merged.update(source)
+    merged.update(payload.model_extra or {})
+    return merged
+
+
 @router.post("/{module}/{entry_id}/actions", response_model=ActionResult)
 def run_action(module: str, entry_id: int, payload: ActionPayload) -> ActionResult:
     service = require_service(module)
-    entry, message = service.run_action(entry_id, payload.action.strip())
+    entry, message = service.run_action(entry_id, payload.action.strip(), action_values(payload))
     return ActionResult(ok=entry is not None, message=message, entry=entry)

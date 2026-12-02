@@ -13,6 +13,7 @@ class BaseModuleService:
     REQUIRED_FIELDS: list[str] = []
     STATUS_ORDER: list[str] = []
     ACTION_RULES: dict[str, str] = {}
+    DOMAIN_ACTIONS: set[str] = set()
     NEGATIVE_ACTIONS: list[str] = []
     ACTION_HOLD = None
 
@@ -58,20 +59,39 @@ class BaseModuleService:
         rows = store.rows(self.MODULE)
         entry = {"id": max((int(row.get("id", 0)) for row in rows), default=0) + 1}
         entry.update({field: values.get(field) for field in self.LIST_FIELDS})
+        # 领域专属字段（泊位、凭单、回执等）不放进列表字段，但登记时要一并持久化。
+        for field in getattr(self, "DOMAIN_FIELDS", []):
+            if field in values:
+                entry[field] = values.get(field)
         entry["status"] = self.STATUS_ORDER[0]
         entry["pending"] = True
         entry["abnormal"] = False
         rows.append(entry)
         return entry, []
 
-    def run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def run_action(
+        self, entry_id: int, action: str, values: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any] | None, str]:
         with store.edit(self.MODULE):
-            return self._run_action(entry_id, action)
+            return self._run_action(entry_id, action, values)
 
-    def _run_action(self, entry_id: int, action: str) -> tuple[dict[str, Any] | None, str]:
+    def _domain_action(
+        self, entry: dict[str, Any], action: str, values: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, str] | None:
+        """模块自定义动作的接入点；返回 None 表示走通用状态机。"""
+        return None
+
+    def _run_action(
+        self, entry_id: int, action: str, values: dict[str, Any] | None = None
+    ) -> tuple[dict[str, Any] | None, str]:
+        values = values or {}
         entry = store.find(self.MODULE, entry_id)
         if entry is None:
             return None, f"{self.ENTITY} {entry_id} 不存在或已归档"
+        if action in self.DOMAIN_ACTIONS:
+            result = self._domain_action(entry, action, values)
+            if result is not None:
+                return result
         target = self.ACTION_RULES.get(action)
         if target is None:
             return None, f"动作「{action}」不属于{self.MODULE}可执行范围"

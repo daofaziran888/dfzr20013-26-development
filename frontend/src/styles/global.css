@@ -251,3 +251,65 @@ h2 {
     max-height: 90dvh;
   }
 }
+
+/* 婚车调度 / 场地面审的现场接乘面板 */
+.dispatch-panel {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-left: 4px solid #708c70;
+  border-radius: 10px;
+  padding: 14px 16px;
+  margin: 0 0 16px;
+}
+.dispatch-panel h3 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+.dispatch-notes {
+  margin: 0 0 12px;
+  padding-left: 18px;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.7;
+}
+.dispatch-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 12px;
+}
+.dispatch-card {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  background: #fafbf8;
+}
+.dispatch-card strong {
+  font-size: 13px;
+}
+.dispatch-hint {
+  color: var(--muted);
+  font-size: 11px;
+  line-height: 1.6;
+  margin: 4px 0 8px;
+}
+.dispatch-card .create-field {
+  margin-bottom: 6px;
+}
+.dispatch-card .create-field input {
+  width: 100%;
+  font: inherit;
+  font-size: 12px;
+  border: 1px solid #9eafa4;
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+.dispatch-card .btn {
+  width: 100%;
+  margin-top: 4px;
+  font-size: 12px;
+}
+.dispatch-target {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}

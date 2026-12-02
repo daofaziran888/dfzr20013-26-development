@@ -28,6 +28,38 @@
       </span>
     </p>
 
+    <section v-if="dispatch" class="dispatch-panel" :data-testid="`dispatch-${meta.key}`">
+      <h3>现场接乘操作</h3>
+      <ul class="dispatch-notes">
+        <li v-for="note in dispatch.notes" :key="note">{{ note }}</li>
+      </ul>
+      <div class="dispatch-grid">
+        <article v-for="item in dispatch.actions" :key="item.action" class="dispatch-card">
+          <strong>{{ item.label }}</strong>
+          <p class="dispatch-hint">{{ item.hint }}</p>
+          <label v-for="field in item.fields" :key="field" class="create-field">
+            <span>{{ field }}</span>
+            <input
+              v-model="dispatchValues[item.action][field]"
+              :data-testid="`dispatch-${item.action}-${field}`"
+              :placeholder="`本次${item.label}的${field}`"
+            />
+          </label>
+          <button
+            class="btn primary"
+            type="button"
+            :data-testid="`dispatch-run-${item.action}`"
+            @click="runDispatch(item)"
+          >
+            对选中{{ dispatchTarget }}：{{ item.label }}
+          </button>
+        </article>
+      </div>
+      <p class="dispatch-target">
+        {{ dispatchTarget }}：<strong>{{ selectedRow ? `${selectedRow['登记编号'] || selectedRow.id}（${selectedRow.id}）` : `未选择，请在表格中点选一行` }}</strong>
+      </p>
+    </section>
+
     <form class="filter-bar" @submit.prevent="reload">
       <label v-for="field in filterFields" :key="field" class="filter-item">
         <span>{{ field }}</span>
@@ -40,18 +72,18 @@
     <div class="table-scroll"><table class="data-table">
       <thead>
         <tr>
-          <th v-for="column in meta.fields" :key="column">{{ column }}</th>
+          <th v-for="column in displayFields" :key="column">{{ column }}</th>
           <th>当前状态</th>
           <th>可执行动作</th>
         </tr>
       </thead>
       <tbody>
         <tr v-for="row in rows" :key="String(row.id)" :data-testid="`row-${row.id}`" :data-status="String(row.status)">
-          <td v-for="column in meta.fields" :key="column">{{ row[column] ?? '—' }}</td>
+          <td v-for="column in displayFields" :key="column">{{ row[column] ?? '—' }}</td>
           <td>{{ row.status }}</td>
           <td class="row-actions">
             <button
-              v-for="action in meta.actions"
+              v-for="action in rowActions"
               :key="action"
               class="link"
               type="button"
@@ -59,6 +91,15 @@
               @click="runAction(action, row)"
             >
               {{ action }}
+            </button>
+            <button
+              v-if="dispatch"
+              class="link"
+              type="button"
+              :data-testid="`select-${row.id}`"
+              @click="selectRow(row)"
+            >
+              选中{{ meta.key === 'venue' ? '场地' : '车辆' }}
             </button>
           </td>
         </tr>
@@ -103,18 +144,36 @@ import {
   moduleMeta,
   runAction as applyAction,
 } from '@/api/backend-service'
+import { dispatchMeta, isDispatchAction } from '@/data/dispatch'
+import type { DispatchAction } from '@/data/dispatch'
 import type { EntryRow } from '@/data/types'
 
 const props = defineProps<{ moduleKey: string }>()
 const meta = moduleMeta(props.moduleKey)
+const dispatch = dispatchMeta(meta.key)
+const rowActions = dispatch
+  ? meta.actions.filter((action) => !isDispatchAction(meta, action))
+  : meta.actions
 const rows = ref<EntryRow[]>([])
 const total = ref(0)
 const errorMessage = ref('')
 const filters = ref<Record<string, string>>({})
 const filterFields = meta.fields.slice(0, 3)
+/** 婚车调度、场地面审额外展示泊位和凭单字段，课本表格与现场字段一起看。 */
+const displayFields = dispatch ? [...meta.fields, ...(dispatch.extraFields ?? [])] : meta.fields
 const showCreate = ref(false)
 const creating = ref(false)
 const createValues = ref<Record<string, string>>({})
+const selectedRow = ref<EntryRow | null>(null)
+const dispatchTarget = computed(() => (meta.key === 'venue' ? '选中场地' : '选中车辆'))
+const dispatchValues = ref<Record<string, Record<string, string>>>(
+  Object.fromEntries(
+    (dispatch?.actions ?? []).map((item) => [
+      item.action,
+      Object.fromEntries(item.fields.map((field) => [field, ''])),
+    ]),
+  ),
+)
 const stats = computed(() => [
   { label: meta.metrics[0], value: total.value },
   { label: meta.metrics[1], value: rows.value.filter((row) => row.status === meta.statuses[1]).length },
@@ -166,9 +225,37 @@ async function submitCreate() {
 }
 
 async function runAction(action: string, row: EntryRow) {
+  if (dispatch && isDispatchAction(meta, action)) {
+    selectRow(row)
+    await runDispatch(dispatch.actions.find((item) => item.action === action)!, row)
+    return
+  }
   errorMessage.value = ''
   try {
     const result = await applyAction(meta.key, Number(row.id), action)
+    if (!result.ok) throw new Error(result.message)
+    await reload()
+  } catch (error) {
+    errorMessage.value = error instanceof Error ? error.message : '操作失败'
+  }
+}
+
+function selectRow(row: EntryRow) {
+  selectedRow.value = row
+}
+
+async function runDispatch(item: DispatchAction, target?: EntryRow) {
+  const row = target ?? selectedRow.value
+  if (!row) {
+    errorMessage.value = '请先在表格里选中一辆车，再执行现场操作'
+    return
+  }
+  const values = Object.fromEntries(
+    Object.entries(dispatchValues.value[item.action] ?? {}).filter(([, value]) => value !== ''),
+  )
+  errorMessage.value = ''
+  try {
+    const result = await applyAction(meta.key, Number(row.id), item.action, values)
     if (!result.ok) throw new Error(result.message)
     await reload()
   } catch (error) {
@@ -185,6 +272,9 @@ async function reload() {
     if (current !== requestNumber) return
     rows.value = payload.items
     total.value = payload.total
+    if (selectedRow.value) {
+      selectedRow.value = payload.items.find((row) => Number(row.id) === Number(selectedRow.value?.id)) ?? null
+    }
   } catch (error) {
     if (current === requestNumber) errorMessage.value = error instanceof Error ? error.message : '业务列表读取失败'
   }
